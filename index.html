@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web 围棋 - 联机对弈版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 1. 引入 Socket.io (使用 CDN) -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        body {
+            background-color: #2c3e50;
+            font-family: "Microsoft YaHei", sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            color: white;
+        }
+
+        .game-container {
+            display: flex;
+            gap: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: flex-start;
+        }
+
+        #board-container {
+            position: relative;
+            box-shadow: 5px 5px 15px rgba(0,0,0,0.5);
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        canvas {
+            background-color: #e3c48b; /* 榧木色 */
+            background-image: url('https://www.transparenttextures.com/patterns/wood-pattern.png');
+            border-radius: 4px;
+            display: block;
+        }
+
+        .sidebar {
+            width: 300px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .panel {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .btn {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.2s;
+            width: 100%;
+            margin-bottom: 8px;
+        }
+        .btn:hover { background: #2980b9; }
+        .btn:disabled { background: #7f8c8d; cursor: not-allowed; }
+        .btn-secondary { background: #95a5a6; }
+        .btn-secondary:hover { background: #7f8c8d; }
+        .btn-danger { background: #e74c3c; }
+        .btn-danger:hover { background: #c0392b; }
+        .btn-success { background: #2ecc71; }
+        .btn-success:hover { background: #27ae60; }
+
+        .player-info {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            padding: 8px;
+            border-radius: 5px;
+        }
+
+        .active-turn {
+            background: rgba(46, 204, 113, 0.2);
+            border: 1px solid #2ecc71;
+        }
+
+        .stone-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            box-shadow: 1px 1px 3px rgba(0,0,0,0.3);
+        }
+        .stone-black { background: radial-gradient(circle at 30% 30%, #555, #000); }
+        .stone-white { background: radial-gradient(circle at 30% 30%, #fff, #ddd); }
+
+        input[type="file"] {
+            display: none;
+        }
+        .file-label {
+            display: block;
+            text-align: center;
+            padding: 10px;
+            border: 1px dashed #ccc;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+        .file-label:hover { background: rgba(255,255,255,0.1); }
+
+        /* Toast Notification */
+        #toast {
+            visibility: hidden;
+            min-width: 250px;
+            background-color: #333;
+            color: #fff;
+            text-align: center;
+            border-radius: 4px;
+            padding: 16px;
+            position: fixed;
+            z-index: 1;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 16px;
+        }
+        #toast.show {
+            visibility: visible;
+            animation: fadein 0.5s, fadeout 0.5s 2.5s;
+        }
+        @keyframes fadein { from {bottom: 0; opacity: 0;} to {bottom: 30px; opacity: 1;} }
+        @keyframes fadeout { from {bottom: 30px; opacity: 1;} to {bottom: 0; opacity: 0;} }
+
+        .modal {
+            display: none; 
+            position: fixed; 
+            z-index: 100; 
+            left: 0;
+            top: 0;
+            width: 100%; 
+            height: 100%; 
+            background-color: rgba(0,0,0,0.8); 
+            justify-content: center;
+            align-items: center;
+        }
+        .modal-content {
+            background-color: #2c3e50;
+            border: 1px solid #888;
+            padding: 20px;
+            border-radius: 8px;
+            width: 400px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+<h1 class="text-2xl font-bold mb-4 text-yellow-100 tracking-wider">Web 围棋对弈</h1>
+
+<!-- 联机大厅 UI -->
+<div id="lobby" class="mb-6 p-6 bg-gray-800 rounded-lg shadow-lg text-center w-full max-w-lg border border-gray-600">
+    <h2 class="text-xl font-bold mb-4 text-white border-b border-gray-600 pb-2">联机对战大厅</h2>
+    
+    <!-- 创建房间区域 -->
+    <div class="mb-6">
+        <p class="text-gray-400 text-sm mb-2">还没有房间？创建一个邀请好友</p>
+        <button onclick="createGame()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-200 flex items-center justify-center gap-2 shadow-md">
+            <span class="text-xl">🎮</span> 创建新房间 (随机房号)
+        </button>
+    </div>
+
+    <!-- 分割线 -->
+    <div class="relative flex py-2 items-center mb-6">
+        <div class="flex-grow border-t border-gray-600"></div>
+        <span class="flex-shrink-0 mx-4 text-gray-400 text-xs">或者</span>
+        <div class="flex-grow border-t border-gray-600"></div>
+    </div>
+
+    <!-- 加入房间区域 -->
+    <div>
+        <p class="text-gray-400 text-sm mb-2">已有房间号？直接加入</p>
+        <div class="flex justify-center gap-2 items-center">
+            <input type="text" id="roomIdInput" placeholder="输入房间号 (如: 888)" 
+                   class="flex-1 p-3 rounded-lg text-black focus:outline-none focus:ring-2 focus:ring-green-500 font-mono text-center tracking-widest">
+            <button onclick="joinGame()" class="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-lg transition duration-200 shadow-md">
+                加入
+            </button>
+        </div>
+    </div>
+
+    <p id="my-status" class="text-yellow-400 mt-4 font-bold text-sm bg-black bg-opacity-20 p-2 rounded">当前状态: 单机模式 (请在上方连接)</p>
+</div>
+
+<div class="game-container">
+    <div id="board-container">
+        <canvas id="goBoard" width="600" height="600"></canvas>
+        <!-- Helper text for marking dead stones -->
+        <div id="scoring-overlay" class="absolute top-0 left-0 w-full h-full bg-black bg-opacity-20 hidden flex items-center justify-center pointer-events-none">
+            <h2 class="text-white font-bold text-2xl drop-shadow-md">点目模式：请点击死子</h2>
+        </div>
+    </div>
+
+    <div class="sidebar">
+        <!-- Status Panel -->
+        <div class="panel">
+            <div id="black-info" class="player-info active-turn">
+                <div class="flex items-center gap-2">
+                    <div class="stone-icon stone-black"></div>
+                    <span>黑棋 (Black)</span>
+                </div>
+                <div class="text-sm">
+                    提子: <span id="black-prisoners">0</span>
+                </div>
+            </div>
+            <div id="white-info" class="player-info">
+                <div class="flex items-center gap-2">
+                    <div class="stone-icon stone-white"></div>
+                    <span>白棋 (White)</span>
+                </div>
+                <div class="text-sm">
+                    提子: <span id="white-prisoners">0</span>
+                </div>
+            </div>
+            <div class="mt-2 text-center text-yellow-400 font-bold">
+                当前手数: <span id="move-count">0</span>
+            </div>
+            <div id="game-status" class="mt-2 text-center text-sm text-gray-300">
+                游戏进行中
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="panel">
+            <button class="btn btn-secondary" onclick="game.undo()">悔棋 (Undo)</button>
+            <button class="btn btn-secondary" onclick="game.pass()">停一手 (Pass)</button>
+            <button class="btn" id="score-btn" onclick="game.startScoring()">申请点目 (Count)</button>
+            <button class="btn btn-success hidden" id="finish-score-btn" onclick="game.finishScoring()">完成点目</button>
+            <button class="btn btn-danger" onclick="game.resetGame()">重置棋局 (Reset)</button>
+        </div>
+
+        <!-- SGF Upload -->
+        <div class="panel">
+            <h3 class="font-bold mb-2 border-b border-gray-600 pb-1">上传棋谱 (SGF)</h3>
+            <label for="sgf-upload" class="file-label">
+                点击选择 .sgf 文件
+            </label>
+            <input type="file" id="sgf-upload" accept=".sgf">
+            <p class="text-xs text-gray-400 mt-1">上传后可继续在此局面上对弈。</p>
+        </div>
+    </div>
+</div>
+
+<!-- Result Modal -->
+<div id="resultModal" class="modal">
+    <div class="modal-content">
+        <h2 class="text-2xl font-bold mb-4 text-yellow-400">对局结果</h2>
+        <div id="score-details" class="text-left mb-6 text-sm space-y-2">
+            <!-- Details injected by JS -->
+        </div>
+        <h1 id="winner-text" class="text-3xl font-bold mb-6 text-white"></h1>
+        <button class="btn btn-primary" onclick="closeModal()">关闭</button>
+    </div>
+</div>
+
+<div id="toast">Message</div>
+
+<script>
+    // --- Constants ---
+    const BOARD_SIZE = 19;
+    const EMPTY = 0;
+    const BLACK = 1;
+    const WHITE = 2;
+    const CANVAS_SIZE = 600;
+    const MARGIN = 30;
+    const CELL_SIZE = (CANVAS_SIZE - 2 * MARGIN) / (BOARD_SIZE - 1);
+    const KOMI = 6.5; // Japanese rules default
+
+    class GoGame {
+        constructor(canvasId) {
+            this.canvas = document.getElementById(canvasId);
+            this.ctx = this.canvas.getContext('2d');
+            this.board = []; // 2D array
+            this.history = []; // For undo
+            this.prisoners = { [BLACK]: 0, [WHITE]: 0 };
+            this.currentPlayer = BLACK;
+            this.moveCount = 0;
+            this.koPoint = null; // {x, y} or null
+            this.mode = 'play'; // 'play' or 'scoring'
+            this.deadStones = []; // Array of {x,y} for scoring
+            this.lastMove = null; // {x,y}
+
+            // --- 3. 新增联机属性 ---
+            this.socket = null;
+            this.roomId = null;
+            this.myColor = null; // 1 (Black) or 2 (White)
+            this.isOnline = false;
+            // ---------------------
+
+            this.initBoard();
+            this.draw();
+            this.setupInput();
+        }
+
+        initBoard() {
+            this.board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(EMPTY));
+            this.history = [];
+            this.prisoners = { [BLACK]: 0, [WHITE]: 0 };
+            this.currentPlayer = BLACK;
+            this.moveCount = 0;
+            this.koPoint = null;
+            this.mode = 'play';
+            this.deadStones = [];
+            this.lastMove = null;
+            this.updateUI();
+            this.draw();
+            document.getElementById('score-btn').classList.remove('hidden');
+            document.getElementById('finish-score-btn').classList.add('hidden');
+            document.getElementById('scoring-overlay').classList.add('hidden');
+        }
+
+        setupInput() {
+            this.canvas.addEventListener('mousedown', (e) => {
+                const rect = this.canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                
+                // Calculate grid coordinates
+                const gridX = Math.round((x - MARGIN) / CELL_SIZE);
+                const gridY = Math.round((y - MARGIN) / CELL_SIZE);
+
+                if (gridX >= 0 && gridX < BOARD_SIZE && gridY >= 0 && gridY < BOARD_SIZE) {
+                    this.handleInteraction(gridX, gridY);
+                }
+            });
+        }
+
+        handleInteraction(x, y) {
+            if (this.mode === 'play') {
+                // --- 4. 联机模式下的点击限制 ---
+                if (this.isOnline) {
+                    if (this.currentPlayer !== this.myColor) {
+                        showToast("等待对手落子...");
+                        return;
+                    }
+                }
+                // 传入 true 表示这是“本地鼠标点击”
+                this.playMove(x, y, true);
+                
+            } else if (this.mode === 'scoring') {
+                this.toggleDeadStone(x, y);
+            }
+        }
+
+        // --- 5. 修改 playMove 以支持发送 ---
+        playMove(x, y, isLocal = false) {
+            if (this.board[y][x] !== EMPTY) return;
+
+            // Ko check (打劫检测)
+            if (this.koPoint && this.koPoint.x === x && this.koPoint.y === y) {
+                showToast("打劫：不能立即回提");
+                return;
+            }
+
+            // Create temporary board state to check legality
+            const newBoard = JSON.parse(JSON.stringify(this.board));
+            newBoard[y][x] = this.currentPlayer;
+            
+            const captured = this.getCapturedStones(newBoard, x, y, this.currentPlayer);
+            const opponent = this.currentPlayer === BLACK ? WHITE : BLACK;
+            
+            // Suicide check: if no captures and no liberties, it's suicide
+            if (captured.length === 0) {
+                if (this.getLiberties(newBoard, x, y) === 0) {
+                    showToast("禁着点：自杀手");
+                    return;
+                }
+            }
+
+            // --- 发送给服务器 ---
+            if (this.isOnline && isLocal) {
+                this.socket.emit('move', {
+                    roomId: this.roomId,
+                    x: x,
+                    y: y,
+                    color: this.myColor
+                });
+            }
+            // ------------------
+
+            // VALID MOVE - Execute
+            this.saveState(); // Save history
+            
+            // Remove captured stones
+            captured.forEach(p => {
+                this.board[p.y][p.x] = EMPTY;
+            });
+            this.prisoners[this.currentPlayer] += captured.length;
+
+            // Place stone
+            this.board[y][x] = this.currentPlayer;
+            this.lastMove = {x, y};
+
+            // Update Ko (更新打劫点)
+            // 修复 BUG: 去掉了错误的 captured[0].length 判断
+            // 规则：如果提了一颗子，且己方落子后只有一口气，则形成劫
+            if (captured.length === 1 && this.getLiberties(this.board, x, y) === 1) {
+                 this.koPoint = captured[0];
+            } else {
+                this.koPoint = null;
+            }
+
+            this.moveCount++;
+            this.currentPlayer = opponent;
+            this.draw();
+            this.updateUI();
+        }
+
+        pass() {
+            if (this.mode !== 'play') return;
+            // 注意：目前的简单实现没有同步 Pass 操作
+            this.saveState();
+            this.currentPlayer = this.currentPlayer === BLACK ? WHITE : BLACK;
+            this.koPoint = null;
+            this.lastMove = null;
+            this.moveCount++;
+            showToast((this.currentPlayer === BLACK ? "白棋" : "黑棋") + " 停一手");
+            this.updateUI();
+            this.draw();
+        }
+
+        undo() {
+            if (this.history.length === 0) return;
+            const state = this.history.pop();
+            this.board = state.board;
+            this.currentPlayer = state.currentPlayer;
+            this.prisoners = state.prisoners;
+            this.moveCount = state.moveCount;
+            this.koPoint = state.koPoint;
+            this.lastMove = state.lastMove;
+            
+            this.mode = 'play'; // If undoing from scoring
+            document.getElementById('score-btn').classList.remove('hidden');
+            document.getElementById('finish-score-btn').classList.add('hidden');
+            document.getElementById('scoring-overlay').classList.add('hidden');
+            this.draw();
+            this.updateUI();
+        }
+
+        saveState() {
+            this.history.push({
+                board: JSON.parse(JSON.stringify(this.board)),
+                currentPlayer: this.currentPlayer,
+                prisoners: {...this.prisoners},
+                moveCount: this.moveCount,
+                koPoint: this.koPoint ? {...this.koPoint} : null,
+                lastMove: this.lastMove ? {...this.lastMove} : null
+            });
+        }
+
+        // --- Logic Helpers ---
+
+        getCapturedStones(board, x, y, color) {
+            const opponent = color === BLACK ? WHITE : BLACK;
+            let captured = [];
+            const directions = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+
+            directions.forEach(([dx, dy]) => {
+                const nx = x + dx, ny = y + dy;
+                if (nx >= 0 && nx < BOARD_SIZE && ny >= 0 && ny < BOARD_SIZE) {
+                    if (board[ny][nx] === opponent) {
+                        const group = this.getGroup(board, nx, ny);
+                        if (this.countLiberties(board, group) === 0) {
+                            captured.push(...group);
+                        }
+                    }
+                }
+            });
+            return captured;
+        }
+
+        getGroup(board, x, y) {
+            const color = board[y][x];
+            const group = [];
+            const visited = new Set();
+            const stack = [{x, y}];
+            visited.add(`${x},${y}`);
+
+            while(stack.length > 0) {
+                const curr = stack.pop();
+                group.push(curr);
+                const dirs = [[0,1], [0,-1], [1,0], [-1,0]];
+                dirs.forEach(([dx, dy]) => {
+                    const nx = curr.x + dx, ny = curr.y + dy;
+                    if(nx>=0 && nx<BOARD_SIZE && ny>=0 && ny<BOARD_SIZE) {
+                        if(board[ny][nx] === color && !visited.has(`${nx},${ny}`)) {
+                            visited.add(`${nx},${ny}`);
+                            stack.push({x:nx, y:ny});
+                        }
+                    }
+                });
+            }
+            return group;
+        }
+
+        countLiberties(board, group) {
+            const liberties = new Set();
+            group.forEach(stone => {
+                const dirs = [[0,1], [0,-1], [1,0], [-1,0]];
+                dirs.forEach(([dx, dy]) => {
+                    const nx = stone.x + dx, ny = stone.y + dy;
+                    if(nx>=0 && nx<BOARD_SIZE && ny>=0 && ny<BOARD_SIZE) {
+                        if(board[ny][nx] === EMPTY) {
+                            liberties.add(`${nx},${ny}`);
+                        }
+                    }
+                });
+            });
+            return liberties.size;
+        }
+
+        getLiberties(board, x, y) {
+            const group = this.getGroup(board, x, y);
+            return this.countLiberties(board, group);
+        }
+
+        // --- Scoring Mode ---
+
+        startScoring() {
+            this.mode = 'scoring';
+            this.deadStones = [];
+            document.getElementById('score-btn').classList.add('hidden');
+            document.getElementById('finish-score-btn').classList.remove('hidden');
+            document.getElementById('game-status').innerText = "点目中：请点击死子移除";
+            document.getElementById('scoring-overlay').classList.remove('hidden');
+            this.draw();
+            showToast("进入点目模式。请点击棋盘上已死的棋子。");
+        }
+
+        toggleDeadStone(x, y) {
+            if(this.board[y][x] === EMPTY) return;
+            
+            // Toggle logic: Check if already marked dead
+            const idx = this.deadStones.findIndex(s => s.x === x && s.y === y);
+            if (idx > -1) {
+                // Unmark (resurrect)
+                this.deadStones.splice(idx, 1);
+            } else {
+                // Mark group as dead for convenience
+                const group = this.getGroup(this.board, x, y);
+                group.forEach(s => {
+                     if (!this.deadStones.some(ds => ds.x === s.x && ds.y === s.y)) {
+                         this.deadStones.push(s);
+                     }
+                });
+            }
+            this.draw();
+        }
+
+        finishScoring() {
+            // Calculation Logic (Japanese-ish rules)
+            let blackTerritory = 0;
+            let whiteTerritory = 0;
+            let blackStonesOnBoard = 0;
+            let whiteStonesOnBoard = 0;
+
+            // Virtual board for calculation where dead stones are removed
+            const calcBoard = JSON.parse(JSON.stringify(this.board));
+            this.deadStones.forEach(s => calcBoard[s.y][s.x] = EMPTY);
+
+            const visited = new Set();
+
+            for(let y=0; y<BOARD_SIZE; y++) {
+                for(let x=0; x<BOARD_SIZE; x++) {
+                    const color = calcBoard[y][x];
+                    if(color === BLACK) blackStonesOnBoard++;
+                    if(color === WHITE) whiteStonesOnBoard++;
+
+                    if(color === EMPTY && !visited.has(`${x},${y}`)) {
+                        // Flood fill to determine owner
+                        const region = [];
+                        const stack = [{x, y}];
+                        visited.add(`${x},${y}`);
+                        let touchBlack = false;
+                        let touchWhite = false;
+
+                        while(stack.length > 0) {
+                            const p = stack.pop();
+                            region.push(p);
+                            
+                            const dirs = [[0,1], [0,-1], [1,0], [-1,0]];
+                            dirs.forEach(([dx, dy]) => {
+                                const nx = p.x + dx, ny = p.y + dy;
+                                if(nx>=0 && nx<BOARD_SIZE && ny>=0 && ny<BOARD_SIZE) {
+                                    const neighborColor = calcBoard[ny][nx];
+                                    if (neighborColor === EMPTY) {
+                                        if(!visited.has(`${nx},${ny}`)) {
+                                            visited.add(`${nx},${ny}`);
+                                            stack.push({x:nx, y:ny});
+                                        }
+                                    } else if (neighborColor === BLACK) {
+                                        touchBlack = true;
+                                    } else if (neighborColor === WHITE) {
+                                        touchWhite = true;
+                                    }
+                                }
+                            });
+                        }
+
+                        if (touchBlack && !touchWhite) blackTerritory += region.length;
+                        if (touchWhite && !touchBlack) whiteTerritory += region.length;
+                    }
+                }
+            }
+
+            // Dead stones add to opponent's prisoner count (Conceptually)
+            let deadBlack = 0;
+            let deadWhite = 0;
+            this.deadStones.forEach(s => {
+                if(this.board[s.y][s.x] === BLACK) deadBlack++;
+                else deadWhite++;
+            });
+
+            const blackTotal = blackTerritory + this.prisoners[BLACK] + deadWhite;
+            const whiteTotal = whiteTerritory + this.prisoners[WHITE] + deadBlack + KOMI;
+
+            const resultHTML = `
+                <p><strong class="text-gray-300">黑棋 (Black):</strong></p>
+                <p>地: ${blackTerritory}, 提子: ${this.prisoners[BLACK]}, 死子: ${deadWhite} <br>= <strong>${blackTotal}</strong></p>
+                <hr class="border-gray-600 my-2">
+                <p><strong class="text-gray-300">白棋 (White):</strong></p>
+                <p>地: ${whiteTerritory}, 提子: ${this.prisoners[WHITE]}, 死子: ${deadBlack}, 贴目: ${KOMI} <br>= <strong>${whiteTotal}</strong></p>
+            `;
+
+            document.getElementById('score-details').innerHTML = resultHTML;
+            
+            let winner = "";
+            if(blackTotal > whiteTotal) winner = "黑胜 " + (blackTotal - whiteTotal);
+            else winner = "白胜 " + (whiteTotal - blackTotal);
+            
+            document.getElementById('winner-text').innerText = winner;
+            document.getElementById('resultModal').style.display = "flex";
+
+            // Reset UI mode but keep board state to look at it
+            this.mode = 'play';
+            document.getElementById('score-btn').classList.remove('hidden');
+            document.getElementById('finish-score-btn').classList.add('hidden');
+            document.getElementById('scoring-overlay').classList.add('hidden');
+            this.draw();
+        }
+
+        resetGame() {
+            // Instant reset without confirmation
+            this.initBoard();
+        }
+
+        // --- Drawing ---
+
+        draw() {
+            // Background
+            this.ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            // Grid
+            this.ctx.beginPath();
+            this.ctx.strokeStyle = '#000';
+            this.ctx.lineWidth = 1;
+            
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                // Vertical
+                this.ctx.moveTo(MARGIN + i * CELL_SIZE, MARGIN);
+                this.ctx.lineTo(MARGIN + i * CELL_SIZE, CANVAS_SIZE - MARGIN);
+                // Horizontal
+                this.ctx.moveTo(MARGIN, MARGIN + i * CELL_SIZE);
+                this.ctx.lineTo(CANVAS_SIZE - MARGIN, MARGIN + i * CELL_SIZE);
+            }
+            this.ctx.stroke();
+
+            // Star points
+            const starPoints = [3, 9, 15];
+            this.ctx.fillStyle = '#000';
+            starPoints.forEach(row => {
+                starPoints.forEach(col => {
+                    this.ctx.beginPath();
+                    this.ctx.arc(MARGIN + row * CELL_SIZE, MARGIN + col * CELL_SIZE, 3, 0, 2 * Math.PI);
+                    this.ctx.fill();
+                });
+            });
+
+            // Stones
+            for (let y = 0; y < BOARD_SIZE; y++) {
+                for (let x = 0; x < BOARD_SIZE; x++) {
+                    const stone = this.board[y][x];
+                    if (stone !== EMPTY) {
+                        let isDead = false;
+                        if (this.mode === 'scoring') {
+                            isDead = this.deadStones.some(s => s.x === x && s.y === y);
+                        }
+                        this.drawStone(x, y, stone, isDead);
+                    }
+                }
+            }
+
+            // Last Move Marker
+            if (this.lastMove && this.mode === 'play') {
+                const lx = MARGIN + this.lastMove.x * CELL_SIZE;
+                const ly = MARGIN + this.lastMove.y * CELL_SIZE;
+                this.ctx.beginPath();
+                this.ctx.strokeStyle = this.board[this.lastMove.y][this.lastMove.x] === BLACK ? 'white' : 'black';
+                this.ctx.lineWidth = 2;
+                this.ctx.arc(lx, ly, CELL_SIZE / 4, 0, 2 * Math.PI);
+                this.ctx.stroke();
+            }
+        }
+
+        drawStone(gridX, gridY, color, isDead) {
+            const x = MARGIN + gridX * CELL_SIZE;
+            const y = MARGIN + gridY * CELL_SIZE;
+            const radius = CELL_SIZE * 0.48;
+
+            this.ctx.beginPath();
+            this.ctx.arc(x, y, radius, 0, 2 * Math.PI);
+
+            // Shadow
+            this.ctx.shadowColor = 'rgba(0,0,0,0.5)';
+            this.ctx.shadowBlur = 5;
+            this.ctx.shadowOffsetX = 2;
+            this.ctx.shadowOffsetY = 2;
+
+            if (color === BLACK) {
+                const grad = this.ctx.createRadialGradient(x - radius/3, y - radius/3, radius/10, x, y, radius);
+                grad.addColorStop(0, '#555');
+                grad.addColorStop(1, '#000');
+                this.ctx.fillStyle = grad;
+            } else {
+                const grad = this.ctx.createRadialGradient(x - radius/3, y - radius/3, radius/10, x, y, radius);
+                grad.addColorStop(0, '#fff');
+                grad.addColorStop(1, '#ddd');
+                this.ctx.fillStyle = grad;
+            }
+
+            this.ctx.globalAlpha = isDead ? 0.5 : 1.0; // Fade dead stones
+            this.ctx.fill();
+            this.ctx.globalAlpha = 1.0;
+            
+            // Reset Shadow
+            this.ctx.shadowColor = 'transparent';
+            this.ctx.shadowBlur = 0;
+            this.ctx.shadowOffsetX = 0;
+            this.ctx.shadowOffsetY = 0;
+
+            // Mark dead stones with X
+            if (isDead) {
+                this.ctx.strokeStyle = 'red';
+                this.ctx.lineWidth = 3;
+                this.ctx.beginPath();
+                this.ctx.moveTo(x - radius/2, y - radius/2);
+                this.ctx.lineTo(x + radius/2, y + radius/2);
+                this.ctx.moveTo(x + radius/2, y - radius/2);
+                this.ctx.lineTo(x - radius/2, y + radius/2);
+                this.ctx.stroke();
+            }
+        }
+
+        updateUI() {
+            const blackDiv = document.getElementById('black-info');
+            const whiteDiv = document.getElementById('white-info');
+            
+            if (this.currentPlayer === BLACK) {
+                blackDiv.classList.add('active-turn');
+                whiteDiv.classList.remove('active-turn');
+            } else {
+                blackDiv.classList.remove('active-turn');
+                whiteDiv.classList.add('active-turn');
+            }
+
+            document.getElementById('black-prisoners').innerText = this.prisoners[BLACK];
+            document.getElementById('white-prisoners').innerText = this.prisoners[WHITE];
+            document.getElementById('move-count').innerText = this.moveCount;
+        }
+
+        // --- SGF Parsing ---
+        loadSGF(sgfContent) {
+            try {
+                this.initBoard();
+                // Very basic SGF parser
+                const moves = [];
+                const regex = /;([BW])\[([a-z]{0,2})\]/g; // Adjusted to allow empty [] for pass if needed, though rare in this basic parser
+                let match;
+                
+                while ((match = regex.exec(sgfContent)) !== null) {
+                    const color = match[1];
+                    const coord = match[2];
+                    if (!coord) continue; // Pass or meta
+                    const x = coord.charCodeAt(0) - 97;
+                    const y = coord.charCodeAt(1) - 97;
+                    moves.push({color, x, y});
+                }
+
+                if (moves.length === 0) {
+                    showToast("无法解析 SGF 或该文件为空");
+                    return;
+                }
+
+                // Replay moves without animation
+                moves.forEach(m => {
+                    if(m.x >= 0 && m.x < BOARD_SIZE && m.y >= 0 && m.y < BOARD_SIZE) {
+                        this.currentPlayer = m.color === 'B' ? BLACK : WHITE;
+                        this.playMove(m.x, m.y);
+                    }
+                });
+                
+                showToast(`已加载棋谱，共 ${moves.length} 手`);
+            } catch (e) {
+                console.error(e);
+                showToast("SGF 解析错误");
+            }
+        }
+    }
+
+    // --- Initialization ---
+    const game = new GoGame('goBoard');
+
+    // --- 6. 联机控制函数 (修改版) ---
+    
+    // 核心连接函数
+    function connectToRoom(roomId) {
+        // 安全检查：如果 io 未定义，说明库没加载成功
+        if (typeof io === 'undefined') {
+            showToast("错误: 无法加载联机组件 (io not defined)");
+            console.error("ReferenceError: io is not defined. 请检查网络或 CDN 链接。");
+            return;
+        }
+
+        if (!roomId) return showToast("房间号不能为空");
+
+        // 如果之前有连接，先断开
+        if (game.socket && game.socket.connected) {
+            game.socket.disconnect();
+        }
+
+        // 1. 连接服务器
+        // 如果你在本地运行 node server.js，可以直接用 io()
+        // 如果是在预览环境，这里可能连不上本地服务器，但至少不会报 io is not defined
+        const socket = io(); 
+        game.socket = socket;
+        game.roomId = roomId;
+
+        // 2. 发送加入请求
+        socket.emit('joinGame', roomId);
+
+        // 更新状态为连接中
+        document.getElementById('my-status').innerText = `正在连接房间 ${roomId}...`;
+
+        // 3. 监听：初始化 (服务器分配黑白)
+        socket.on('init', (data) => {
+            game.isOnline = true;
+            game.myColor = data.color; // 1=黑, 2=白
+            game.initBoard(); // 开始新游戏，清空棋盘
+            
+            const colorName = data.color === 1 ? "黑棋" : "白棋";
+            document.getElementById('my-status').innerText = `状态: 联机中 (房间 ${roomId}) - 你执 ${colorName}`;
+            showToast(`加入成功！你是 ${colorName}`);
+            // 如果我是创建者（随机ID生成的），自动把房间号填入输入框方便复制
+            document.getElementById('roomIdInput').value = roomId;
+        });
+
+        // 4. 监听：游戏开始
+        socket.on('gameStart', () => {
+            showToast("对手已加入，游戏开始！");
+        });
+
+        // 5. 监听：接收对手落子
+        socket.on('remoteMove', (data) => {
+            console.log("对手落子:", data);
+            // 调用 playMove，但 isLocal 设为 false，这样不会死循环发送
+            game.playMove(data.x, data.y, false);
+        });
+
+        // 6. 监听：房间已满
+        socket.on('full', () => {
+            showToast("该房间已满，请换一个房间号");
+            game.socket.disconnect(); 
+            game.isOnline = false;
+            document.getElementById('my-status').innerText = "状态: 房间已满，请重试";
+        });
+    }
+
+    // 按钮功能：创建游戏 (生成随机ID并加入)
+    function createGame() {
+        // 生成 1000-9999 之间的随机数
+        const randomId = Math.floor(Math.random() * 9000) + 1000;
+        connectToRoom(randomId.toString());
+    }
+
+    // 按钮功能：加入游戏 (读取输入框)
+    function joinGame() {
+        const roomId = document.getElementById('roomIdInput').value;
+        connectToRoom(roomId);
+    }
+
+    // --- File Upload Handler ---
+    document.getElementById('sgf-upload').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const content = e.target.result;
+            game.loadSGF(content);
+        };
+        reader.readAsText(file);
+        this.value = '';
+    });
+
+    // --- UI Helpers ---
+    function showToast(msg) {
+        const toast = document.getElementById("toast");
+        toast.innerText = msg;
+        toast.className = "show";
+        setTimeout(function(){ toast.className = toast.className.replace("show", ""); }, 3000);
+    }
+
+    function closeModal() {
+        document.getElementById('resultModal').style.display = "none";
+    }
+
+    window.onclick = function(event) {
+        const modal = document.getElementById('resultModal');
+        if (event.target == modal) {
+            modal.style.display = "none";
+        }
+    }
+</script>
+
+</body>
+</html>
